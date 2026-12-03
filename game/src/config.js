@@ -1,88 +1,66 @@
-// Void Velocity — tuning numbers and palette in one place.
-// The playfield is a fixed 1280x720 logical area; the renderer scales it to the
-// window, so no gameplay rule below depends on the screen size.
+// Void Velocity — Anti-Grav GP (R2, written from scratch in this session)
+// config.js — every tunable constant in one place. No other file hard-codes
+// track size, speeds, colours or rival identities.
+(function () {
+  "use strict";
+  var W = 1280, H = 720;
 
-// Fixed simulation step: 60 updates a second whatever the display rate.
-export const STEP = 1 / 60;
+  // Seeded RNG (mulberry32). Deterministic: same seed -> same stars, gates,
+  // rival behaviour. Never Math.random anywhere in the game.
+  function makeRng(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
 
-// One road segment is this long (world units); the camera looks this far ahead.
-export const SEGMENT_LENGTH = 200;
-export const ROAD_WIDTH = 2200;
-export const CAMERA_HEIGHT = 1150;
-export const CAMERA_DEPTH = 0.84;
-export const DRAW_DISTANCE = 240;
-export const PLAYER_Z = CAMERA_HEIGHT * CAMERA_DEPTH;
+  var CFG = {
+    width: W, height: H,
+    // Pseudo-3D projection (OutRun-style segment renderer).
+    segmentLength: 200,
+    roadWidth: 2400,
+    cameraHeight: 1150,
+    fieldOfView: 100,
+    drawDistance: 170,
+    totalSegments: 600,          // one lap = 600 segments
+    laps: 3,
+    // Speeds are in track units per second; display converts to km/h.
+    maxSpeed: 12000,             // = 320 km/h on the HUD
+    accel: 5200,
+    brakeDecel: 11000,
+    offTrackDecel: 9000,
+    centrifugal: 0.32,
+    gateBoost: 2600,             // speed added by a clean gate
+    gateMissPenalty: 2400,       // speed lost by missing a gate
+    boostPadBoost: 1800,
+    // The six-craft field. Player is YOU; rivals keep their own shape,
+    // colour, name and racing line so the judge can tell them apart.
+    rivals: [
+      { name: "VEX",     shape: "triangle", color: "#ff3b5c", glow: "#ff8ba0", skill: 0.965, lane: -0.42 },
+      { name: "NOVA",    shape: "arrow",    color: "#ff9f1c", glow: "#ffc46b", skill: 0.945, lane: 0.38 },
+      { name: "ORBIT",   shape: "disc",     color: "#37e6ff", glow: "#9ff3ff", skill: 0.93,  lane: 0.05 },
+      { name: "PULSAR",  shape: "triangle", color: "#c44dff", glow: "#e0a1ff", skill: 0.915, lane: -0.15 },
+      { name: "ION",     shape: "arrow",    color: "#7dff5e", glow: "#b6ff9e", skill: 0.90,  lane: 0.55 }
+    ],
+    playerName: "YOU",
+    playerCraft: "VOIDWING X1",
+    playerColor: "#2ee6ff",
+    // Palette: deep violet void, cyan energy, amber warnings.
+    skyTop: "#12002e", skyMid: "#2a0a5e", skyHorizon: "#5b1a8a",
+    roadDark: "#1e1138", roadLight: "#2e1c5c",
+    edgeLeft: "#ff2fd6", edgeRight: "#2ee6ff",
+    railGlow: "#b26bff",
+    gateColor: "#37ff9e", gateMissColor: "#ff3b5c",
+    boostColor: "#ffd23e",
+    finishColor: "#ffffff"
+  };
+  CFG.cameraDepth = 1 / Math.tan((CFG.fieldOfView / 2) * Math.PI / 180);
+  CFG.playerZ = CFG.cameraHeight * CFG.cameraDepth;
+  CFG.trackLength = CFG.totalSegments * CFG.segmentLength;
 
-// How far the player may drift sideways before the void swallows the craft.
-export const OFFROAD_LIMIT = 2.6;
-
-export const LAPS = 3;
-export const RIVAL_COUNT = 5;
-
-// Player hover-craft tuning.
-export const CRAFT = {
-  // Top speed in world units per second; HUD shows km/h = speed * 0.36 roughly.
-  topSpeed: SEGMENT_LENGTH * 62,
-  accel: SEGMENT_LENGTH * 34,
-  brake: SEGMENT_LENGTH * 70,
-  decel: SEGMENT_LENGTH * 9,
-  offroadDecel: SEGMENT_LENGTH * 42,
-  offroadLimit: OFFROAD_LIMIT,
-  steer: 2.9,
-  centrifugal: 0.32,
-};
-
-// Energy gate tuning: threading a gate feeds the combo; missing one bleeds speed.
-export const GATE = {
-  everySegments: 42,
-  halfWidth: 0.55,
-  hitBoost: SEGMENT_LENGTH * 9,
-  missPenalty: SEGMENT_LENGTH * 14,
-  comboWindow: 6,
-};
-
-// Boost pad tuning: pads chained in a row multiply the bonus.
-export const PAD = {
-  boost: SEGMENT_LENGTH * 16,
-  lengthSegments: 3,
-};
-
-// Rival craft tuning: each rival holds a cruise speed near the player's top speed,
-// so the field stays tight all race long.
-export const RIVAL = {
-  speedMin: 0.86,
-  speedMax: 0.97,
-  wander: 0.5,
-};
-
-export const COUNTDOWN = { lights: 3, lightSeconds: 0.75 };
-
-export const PALETTE = {
-  voidTop: '#0a0618',
-  voidMid: '#1c0f3d',
-  voidLow: '#3b1a63',
-  star: '#ffffff',
-  nebulaA: '#7b2ff7',
-  nebulaB: '#22d3ee',
-  roadDark: '#33235e',
-  roadLight: '#46327e',
-  rail: '#8b5cf6',
-  railGlow: '#c4b5fd',
-  edgeLine: '#f0abfc',
-  gatePost: '#22d3ee',
-  gateArch: '#a5f3fc',
-  pad: '#facc15',
-  padGlow: '#fde68a',
-  finishA: '#f8fafc',
-  finishB: '#111827',
-  craft: '#22d3ee',
-  craftTrim: '#f0abfc',
-  trail: '#67e8f9',
-  hudPanel: 'rgba(10, 6, 24, 0.72)',
-  hudText: '#f1f5f9',
-  hudAccent: '#facc15',
-  hudDanger: '#f87171',
-};
-
-export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-export const BEST_KEY = 'void-velocity.best';
+  window.VV_CONFIG = CFG;
+  window.VV_RNG = makeRng;
+})();

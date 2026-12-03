@@ -1,189 +1,212 @@
-// Void Velocity — the racers: the player's hover-craft plus five rival craft.
-// Physics live here; drawing lives in render.js. All positions are lateral
-// offsets in road-width units (-1..1 is on the road) and `z` along the loop.
-import { CRAFT, GATE, LAPS, PAD, RIVAL, ROAD_WIDTH, SEGMENT_LENGTH } from './config.js';
-import { lapFraction, segmentAt } from './track.js';
+// car.js — craft physics: player + 5 AI rivals, gates, boost pads, laps.
+// All positions are track distance (z) + lateral offset x in road-widths
+// (-1..1 is on the road). Progress = lap * trackLength + z, which is what
+// the running order sorts by.
+(function () {
+  "use strict";
+  var CFG = window.VV_CONFIG, TRACK = window.VV_TRACK;
 
-// Rival silhouettes: triangle, arrow, disc, dart, wedge — readable at a glance.
-export const RIVAL_SHAPES = ['triangle', 'arrow', 'disc', 'dart', 'wedge'];
-export const RIVAL_COLORS = ['#f87171', '#fbbf24', '#a78bfa', '#34d399', '#fb7185'];
-
-export const EVENT_GATE = 1;
-export const EVENT_MISS = 2;
-export const EVENT_PAD = 4;
-export const EVENT_LAP = 8;
-export const EVENT_FINISH = 16;
-export const EVENT_OFFROAD = 32;
-
-function makeRival(index, random, track) {
-  const spread = RIVAL.speedMax - RIVAL.speedMin;
-  return {
-    shape: RIVAL_SHAPES[index % RIVAL_SHAPES.length],
-    color: RIVAL_COLORS[index % RIVAL_COLORS.length],
-    // Rivals start staggered ahead of the grid so the opening lap is a chase.
-    z: track.length * 0.02 + index * SEGMENT_LENGTH * 14,
-    x: (random() - 0.5) * 1.2,
-    cruise: CRAFT.topSpeed * (RIVAL.speedMin + random() * spread),
-    speed: 0,
-    wobble: random() * Math.PI * 2,
-    wobbleSpeed: 0.4 + random() * 0.5,
-    finished: false,
-  };
-}
-
-/** Fresh race state for one seed. */
-export function createRace(random, track) {
-  const rivals = [];
-  for (let i = 0; i < 5; i += 1) rivals.push(makeRival(i, random, track));
-  return {
-    track,
-    player: {
-      x: 0,
-      z: 0,
-      speed: 0,
-      lap: 1,
-      combo: 0,
-      bestCombo: 0,
-      gatesHit: 0,
-      gatesMissed: 0,
-      padsHit: 0,
-      offroad: false,
-      finished: false,
-      finishTime: 0,
-    },
-    rivals,
-    time: 0,
-    // Next gate segment index the player has not yet reached.
-    nextGate: 0,
-    // Last pad segment rewarded, so one pad pays once.
-    lastPad: -1,
-    // Position among all six craft, 1 is first.
-    position: 6,
-  };
-}
-
-/** The player's race position: count rivals ahead of the player by lap progress. */
-function computePosition(race) {
-  const playerProgress = (race.player.lap - 1) + lapFraction(race.track, race.player.z);
-  let ahead = 0;
-  for (const rival of race.rivals) {
-    const rivalLap = Math.floor(rival.z / race.track.length) + 1;
-    const progress = (rivalLap - 1) + lapFraction(race.track, rival.z);
-    if (progress > playerProgress) ahead += 1;
-  }
-  return ahead + 1;
-}
-
-/**
- * Advance the race one fixed step. `steer` is -1..1, `throttle` 0..1, `brake` 0..1.
- * Returns an event bitmask (gate hit/missed, pad, lap, finish, offroad).
- */
-export function stepRace(race, dt, steer, throttle, brake) {
-  const p = race.player;
-  const track = race.track;
-  let events = 0;
-  race.time += dt;
-
-  const segment = segmentAt(track, p.z + SEGMENT_LENGTH * 2);
-  const speedRatio = p.speed / CRAFT.topSpeed;
-
-  // Longitudinal: accelerate, brake, coast, and the void's drag off the road.
-  const onRoad = Math.abs(p.x) <= 1;
-  if (throttle > 0) p.speed += CRAFT.accel * throttle * dt;
-  else p.speed -= CRAFT.decel * dt;
-  if (brake > 0) p.speed -= CRAFT.brake * brake * dt;
-  if (!onRoad) p.speed -= CRAFT.offroadDecel * dt;
-  p.speed = Math.max(0, Math.min(CRAFT.topSpeed * 1.25, p.speed));
-
-  // Lateral: steering bites harder at speed; the road's curve shoves the craft out.
-  p.x += steer * CRAFT.steer * speedRatio * dt * 2;
-  p.x -= dt * CRAFT.centrifugal * speedRatio * segment.curve * 0.45;
-  p.x = Math.max(-CRAFT.offroadLimit, Math.min(CRAFT.offroadLimit, p.x));
-
-  const wasOffroad = p.offroad;
-  p.offroad = !onRoad && p.speed > SEGMENT_LENGTH * 4;
-  if (p.offroad && !wasOffroad) events |= EVENT_OFFROAD;
-
-  // Falling off the floating road: the void catches the craft at the checkpoint.
-  if (Math.abs(p.x) >= CRAFT.offroadLimit - 0.01 && p.speed > SEGMENT_LENGTH * 8) {
-    p.x = 0;
-    p.speed *= 0.4;
-    p.combo = 0;
+  function makeRival(def, i, seed) {
+    var rng = window.VV_RNG(seed + i * 977);
+    return {
+      name: def.name, shape: def.shape, color: def.color, glow: def.glow,
+      skill: def.skill, lane: def.lane,
+      z: 0, x: def.lane, speed: 0, lap: 1,
+      wobble: rng() * Math.PI * 2, wobbleSpeed: 0.6 + rng() * 0.5,
+      progress: 0, finished: false, finishTime: 0
+    };
   }
 
-  p.z += p.speed * dt;
+  function createRace(seed) {
+    var state = {
+      seed: seed,
+      time: 0, bestLap: 0, lapStart: 0, lastLap: 0,
+      lap: 1, position: 0, speed: 0,
+      playerX: 0, playerZ: 0,
+      gatesHit: 0, gatesMissed: 0, combo: 0, bestCombo: 0,
+      boosts: 0, boostMeter: 100, boosting: false,
+      finished: false, finishTime: 0, results: null,
+      countdown: 0, goFlash: 0, gateFlash: "", gateFlashT: 0,
+      brakeWarning: false, offTrack: false,
+      rivals: [], order: []
+    };
+    for (var i = 0; i < CFG.rivals.length; i++) {
+      state.rivals.push(makeRival(CFG.rivals[i], i, seed));
+    }
+    return state;
+  }
 
-  // Energy gates: judge every gate segment the player crosses, in order. The
-  // while loop matters at top speed, when one step can cross more than one
-  // segment — a single if would fall behind and judge stale gates.
-  while (
-    race.nextGate < track.segments.length * LAPS &&
-    p.z >= (race.nextGate + 1) * SEGMENT_LENGTH
-  ) {
-    const gateSeg = track.segments[race.nextGate % track.segments.length];
-    if (gateSeg.gate) {
-      if (Math.abs(p.x) <= GATE.halfWidth) {
-        p.combo += 1;
-        p.bestCombo = Math.max(p.bestCombo, p.combo);
-        p.gatesHit += 1;
-        p.speed = Math.min(CRAFT.topSpeed * 1.25, p.speed + GATE.hitBoost);
-        events |= EVENT_GATE;
-      } else {
-        p.combo = 0;
-        p.gatesMissed += 1;
-        p.speed = Math.max(0, p.speed - GATE.missPenalty);
-        events |= EVENT_MISS;
+  // Grid: player last (6th), rivals staggered ahead on the start straight.
+  function resetToGrid(state) {
+    state.playerZ = 0; state.playerX = 0.1; state.speed = 0;
+    state.lap = 1; state.time = 0; state.lapStart = 0; state.bestLap = 0;
+    state.gatesHit = 0; state.gatesMissed = 0; state.combo = 0; state.bestCombo = 0;
+    state.boosts = 0; state.boostMeter = 100; state.finished = false;
+    for (var i = 0; i < state.rivals.length; i++) {
+      var r = state.rivals[i];
+      r.z = (i + 1) * 2600; r.x = r.lane * 0.6; r.speed = 0; r.lap = 1;
+      r.progress = r.z; r.finished = false;
+    }
+    TRACK.segments.forEach(function (s) { if (s.gate) { s.gate.passed = false; s.gate.hit = 0; } });
+    updateOrder(state);
+  }
+
+  function progressOf(state, z, lap) { return (lap - 1) * CFG.trackLength + z; }
+
+  function updateOrder(state) {
+    var all = [{ name: CFG.playerName, isPlayer: true,
+      progress: progressOf(state, state.playerZ, state.lap),
+      speed: state.speed, color: CFG.playerColor }];
+    state.rivals.forEach(function (r) {
+      all.push({ name: r.name, isPlayer: false, progress: r.progress,
+        speed: r.speed, color: r.color });
+    });
+    all.sort(function (a, b) { return b.progress - a.progress; });
+    var lead = all[0];
+    all.forEach(function (e, i) {
+      e.pos = i + 1;
+      e.gap = i === 0 ? 0 : (lead.progress - e.progress) / Math.max(6000, lead.speed || 6000);
+    });
+    state.order = all;
+    state.position = all.filter(function (e) { return e.isPlayer; })[0].pos;
+  }
+
+  // Autopilot: steers toward the next energy gate centre (or road centre),
+  // holds a target speed. Used by deterministic screenshot shots and by nobody else.
+  function autopilot(state, dt, targetSpeed) {
+    var here = TRACK.segmentAt(state.playerZ);
+    var aim = 0;
+    for (var n = 1; n <= 15; n++) {
+      var s = TRACK.segments[(here.index + n) % CFG.totalSegments];
+      if (s.gate) { aim = s.gate.x; break; }
+    }
+    var dx = aim - state.playerX;
+    state.playerX += Math.max(-1.6 * dt, Math.min(1.6 * dt, dx * 2.2));
+    if (state.speed < targetSpeed) state.speed += CFG.accel * 0.9 * dt;
+    else state.speed += (targetSpeed - state.speed) * dt * 0.8;
+    return { steer: dx, accel: state.speed < targetSpeed };
+  }
+
+  function update(state, input, dt) {
+    if (state.finished) return;
+    state.time += dt;
+    var playerSeg = TRACK.segmentAt(state.playerZ);
+    var speedRatio = state.speed / CFG.maxSpeed;
+
+    // Steering: input or autopilot. Centrifugal push on curves.
+    var steer = 0, throttle = false;
+    if (input.autopilot) {
+      var ap = autopilot(state, dt, input.targetSpeed || CFG.maxSpeed * 0.82);
+      steer = ap.steer; throttle = ap.accel;
+    } else {
+      if (input.left) steer -= 1;
+      if (input.right) steer += 1;
+      throttle = input.up;
+      if (input.up) state.speed += CFG.accel * dt;
+      if (input.down) state.speed -= CFG.brakeDecel * dt;
+      if (input.boost && state.boostMeter > 0 && state.speed > 1000) {
+        state.speed += CFG.accel * 1.6 * dt; state.boostMeter -= 34 * dt; state.boosting = true;
+      } else state.boosting = false;
+    }
+    state.playerX += steer * dt * 2.1 * speedRatio;
+    state.playerX -= dt * 2.1 * speedRatio * playerSeg.curve * CFG.centrifugal;
+    if (!input.autopilot) state.boostMeter = Math.min(100, state.boostMeter + 6 * dt);
+
+    // Off-track: outside the rails the void drags the craft down.
+    state.offTrack = Math.abs(state.playerX) > 1;
+    if (state.offTrack) {
+      state.speed -= CFG.offTrackDecel * dt;
+      if (Math.abs(state.playerX) > 1.35) state.playerX = Math.sign(state.playerX) * 1.35;
+    }
+    state.speed = Math.max(0, Math.min(CFG.maxSpeed * 1.12, state.speed));
+
+    // Advance; lap wrap.
+    var prevZ = state.playerZ;
+    state.playerZ += state.speed * dt;
+    if (state.playerZ >= CFG.trackLength) {
+      state.playerZ -= CFG.trackLength;
+      state.lap++;
+      var lapTime = state.time - state.lapStart;
+      state.lastLap = lapTime; state.lapStart = state.time;
+      if (state.bestLap === 0 || lapTime < state.bestLap) state.bestLap = lapTime;
+      if (state.lap > CFG.laps) {
+        state.finished = true; state.finishTime = state.time;
+        state.lap = CFG.laps;
+        buildResults(state);
       }
     }
-    race.nextGate += 1;
-  }
 
-  // Boost pads: driving over one pays speed; chained pads keep the combo alive.
-  const crossed = segmentAt(track, p.z);
-  if (crossed.pad && crossed.index !== race.lastPad) {
-    race.lastPad = crossed.index;
-    p.padsHit += 1;
-    p.speed = Math.min(CRAFT.topSpeed * 1.25, p.speed + PAD.boost);
-    events |= EVENT_PAD;
-  }
-
-  // Lap line: crossing the loop start advances the lap; lap 3 done is the finish.
-  const lapNow = Math.floor(p.z / track.length) + 1;
-  if (lapNow > p.lap) {
-    p.lap = lapNow;
-    events |= EVENT_LAP;
-    if (p.lap > LAPS) {
-      p.finished = true;
-      p.finishTime = race.time;
-      events |= EVENT_FINISH;
+    // Gate crossing: the segment under the nose this frame.
+    var crossIdx = Math.floor(state.playerZ / CFG.segmentLength);
+    var prevIdx = Math.floor(prevZ / CFG.segmentLength);
+    if (crossIdx !== prevIdx || state.playerZ < prevZ) {
+      var seg = TRACK.segments[crossIdx % CFG.totalSegments];
+      if (seg.gate && !seg.gate.passed) {
+        seg.gate.passed = true;
+        var dxGate = Math.abs(state.playerX - seg.gate.x);
+        if (dxGate < 0.55) {
+          seg.gate.hit = 1; state.gatesHit++; state.combo++;
+          state.bestCombo = Math.max(state.bestCombo, state.combo);
+          state.speed = Math.min(CFG.maxSpeed * 1.12, state.speed + CFG.gateBoost);
+          state.boostMeter = Math.min(100, state.boostMeter + 25);
+          state.gateFlash = seg.gate.finish ? "FINISH GATE!" : "GATE +" + state.combo + " COMBO";
+          state.gateFlashT = 1.4;
+        } else {
+          seg.gate.hit = -1; state.gatesMissed++; state.combo = 0;
+          state.speed = Math.max(0, state.speed - CFG.gateMissPenalty);
+          state.gateFlash = "GATE MISSED — SLOWED"; state.gateFlashT = 1.4;
+        }
+      }
+      if (seg.boost) {
+        state.speed = Math.min(CFG.maxSpeed * 1.12, state.speed + CFG.boostPadBoost);
+        state.boosts++; state.boostMeter = Math.min(100, state.boostMeter + 15);
+      }
     }
+    if (state.gateFlashT > 0) state.gateFlashT -= dt;
+
+    // Brake warning: hard curve within the next 14 segments.
+    state.brakeWarning = false;
+    for (var n = 0; n < 14; n++) {
+      if (Math.abs(TRACK.segments[(playerSeg.index + n) % CFG.totalSegments].curve) >= 3.5) {
+        state.brakeWarning = true; break;
+      }
+    }
+
+    // Rivals: cruise near their skill speed, weave toward their lane,
+    // slow a touch in hard curves, never leave the road.
+    state.rivals.forEach(function (r, i) {
+      if (r.finished) return;
+      var rSeg = TRACK.segmentAt(r.z);
+      var target = CFG.maxSpeed * r.skill * (Math.abs(rSeg.curve) >= 3.5 ? 0.82 : 1);
+      r.speed += (target - r.speed) * dt * 0.9;
+      r.wobble += dt * r.wobbleSpeed;
+      var wantX = r.lane + Math.sin(r.wobble) * 0.14;
+      r.x += (wantX - r.x) * dt * 1.4;
+      r.z += r.speed * dt;
+      if (r.z >= CFG.trackLength) { r.z -= CFG.trackLength; r.lap++; }
+      r.progress = progressOf(state, r.z, r.lap);
+      if (r.lap > CFG.laps && !r.finished) { r.finished = true; r.finishTime = state.time + i * 0.7; }
+    });
+    updateOrder(state);
   }
 
-  // Rivals: cruise toward their target speed, wander gently across the road.
-  for (const rival of race.rivals) {
-    rival.wobble += rival.wobbleSpeed * dt;
-    const target = rival.cruise * (0.97 + 0.03 * Math.sin(rival.wobble));
-    rival.speed += (target - rival.speed) * Math.min(1, dt * 0.8);
-    rival.z += rival.speed * dt;
-    const desiredX = Math.sin(rival.wobble * 0.7) * RIVAL.wander;
-    rival.x += (desiredX - rival.x) * Math.min(1, dt * 0.6);
-    const rSeg = segmentAt(track, rival.z);
-    rival.x -= dt * CRAFT.centrifugal * (rival.speed / CRAFT.topSpeed) * rSeg.curve * 0.3;
-    rival.x = Math.max(-1.1, Math.min(1.1, rival.x));
+  function buildResults(state) {
+    var rows = state.order.slice();
+    rows.sort(function (a, b) {
+      var fa = a.isPlayer ? state.finishTime : finishOf(state, a.name);
+      var fb = b.isPlayer ? state.finishTime : finishOf(state, b.name);
+      return fa - fb;
+    });
+    state.results = rows.map(function (e, i) {
+      return { pos: i + 1, name: e.name, isPlayer: e.isPlayer,
+        time: e.isPlayer ? state.finishTime : finishOf(state, e.name), color: e.color };
+    });
+  }
+  function finishOf(state, name) {
+    for (var i = 0; i < state.rivals.length; i++)
+      if (state.rivals[i].name === name) return state.rivals[i].finishTime || state.time + 30;
+    return state.time + 30;
   }
 
-  race.position = computePosition(race);
-  return events;
-}
-
-/** Speed in km/h for the HUD (world units scaled to a believable road speed). */
-export function speedKmh(race) {
-  return Math.round((race.player.speed / SEGMENT_LENGTH) * 5.4);
-}
-
-/** Race clock as M:SS.t for the HUD. */
-export function formatTime(seconds) {
-  const m = Math.floor(seconds / 60);
-  const s = seconds - m * 60;
-  return `${m}:${s.toFixed(1).padStart(4, '0')}`;
-}
+  window.VV_CAR = { createRace: createRace, resetToGrid: resetToGrid, update: update, updateOrder: updateOrder };
+})();

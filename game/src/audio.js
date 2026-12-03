@@ -1,100 +1,53 @@
-// Void Velocity — synthesized sound: no audio files, everything is built from
-// WebAudio oscillators at runtime. Engine hum follows speed; gates chime,
-// boost sweeps up, the countdown beeps.
-export function createAudio() {
-  let ctx = null;
-  let engineOsc = null;
-  let engineGain = null;
-  let muted = false;
-
+// audio.js — fully synthesised WebAudio: engine hum, gate chime, boost
+// sweep, finish fanfare. No audio files, no network. Silent until the
+// player interacts; every call is guarded so headless shots never break.
+(function () {
+  "use strict";
+  var ctx = null, engineOsc = null, engineGain = null, muted = false;
   function ensure() {
     if (ctx) return true;
     try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      ctx = new AudioCtx();
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      ctx = new AC();
       engineOsc = ctx.createOscillator();
-      engineOsc.type = 'sawtooth';
-      engineOsc.frequency.value = 60;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 420;
-      engineGain = ctx.createGain();
-      engineGain.gain.value = 0;
-      engineOsc.connect(filter);
-      filter.connect(engineGain);
-      engineGain.connect(ctx.destination);
+      engineOsc.type = "sawtooth"; engineOsc.frequency.value = 55;
+      engineGain = ctx.createGain(); engineGain.gain.value = 0;
+      engineOsc.connect(engineGain); engineGain.connect(ctx.destination);
       engineOsc.start();
       return true;
-    } catch {
-      return false;
-    }
+    } catch (e) { ctx = null; return false; }
   }
-
-  /** Call on the first user gesture; browsers block audio before that. */
-  function unlock() {
-    if (ensure() && ctx.state === 'suspended') ctx.resume().catch(() => {});
-  }
-
-  function blip(freq, seconds, type, volume, when = 0) {
+  function blip(freq, dur, type, vol, slideTo) {
     if (!ensure() || muted) return;
-    const t = ctx.currentTime + when;
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, t);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(volume, t + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + seconds);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(t);
-    osc.stop(t + seconds + 0.05);
+    try {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type || "sine"; o.frequency.value = freq;
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, ctx.currentTime + dur);
+      g.gain.setValueAtTime(vol || 0.12, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(); o.stop(ctx.currentTime + dur);
+    } catch (e) { /* audio is decoration, never fatal */ }
   }
-
-  return {
-    unlock,
-    toggleMute() {
-      muted = !muted;
-      if (engineGain) engineGain.gain.value = muted ? 0 : 0.05;
-      return muted;
+  window.VV_AUDIO = {
+    unlock: ensure,
+    setEngine: function (ratio, boosting) {
+      if (!ensure() || muted) { if (engineGain) engineGain.gain.value = 0; return; }
+      try {
+        engineOsc.frequency.value = 50 + ratio * 160 + (boosting ? 40 : 0);
+        engineGain.gain.value = 0.035 + ratio * 0.03;
+      } catch (e) { /* ignore */ }
     },
-    /** Engine hum pitch and volume follow the speed ratio 0..1. */
-    engine(speedRatio, running) {
-      if (!ensure() || muted) return;
-      const target = running ? 0.03 + speedRatio * 0.05 : 0;
-      engineGain.gain.setTargetAtTime(target, ctx.currentTime, 0.1);
-      engineOsc.frequency.setTargetAtTime(55 + speedRatio * 165, ctx.currentTime, 0.1);
+    gate: function () { blip(880, 0.18, "sine", 0.14, 1320); blip(1320, 0.22, "sine", 0.08, 1760); },
+    miss: function () { blip(220, 0.3, "square", 0.07, 110); },
+    boost: function () { blip(300, 0.45, "sawtooth", 0.08, 1200); },
+    finish: function () {
+      [523, 659, 784, 1046].forEach(function (f, i) {
+        setTimeout(function () { blip(f, 0.35, "triangle", 0.14); }, i * 130);
+      });
     },
-    countdownBeep(final) {
-      blip(final ? 880 : 440, 0.18, 'square', 0.12);
-    },
-    gate(combo) {
-      const base = 620 + Math.min(combo, 8) * 60;
-      blip(base, 0.22, 'sine', 0.16);
-      blip(base * 1.5, 0.3, 'sine', 0.1, 0.06);
-    },
-    miss() {
-      blip(160, 0.35, 'sawtooth', 0.12);
-    },
-    boost() {
-      if (!ensure() || muted) return;
-      const t = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(300, t);
-      osc.frequency.exponentialRampToValueAtTime(1200, t + 0.4);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.14, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.5);
-    },
-    finish() {
-      blip(523, 0.2, 'sine', 0.15);
-      blip(659, 0.2, 'sine', 0.15, 0.15);
-      blip(784, 0.4, 'sine', 0.16, 0.3);
-    },
+    toggleMute: function () { muted = !muted; return muted; },
+    isMuted: function () { return muted; }
   };
-}
+})();
