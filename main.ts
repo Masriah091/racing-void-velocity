@@ -1,45 +1,40 @@
-// Void Velocity — Anti-Grav GP (R2). Entry program for the
-// best-racing-game-20261202-2000 competition.
-//
-// What it does, in order:
-//   1. Reads MAKEFUN_OUTPUT_DIR (default /output).
-//   2. Copies game/ and screenshots/ from this repository into it.
-//   3. Writes /output/dossier.json with buildDossier from the vendored
-//      kit module (vendor/makefun-game.ts, copied unchanged from the kit).
-//   4. If buildDossier refuses the hand-in, prints its reason and exits 1.
-//
-// Node 22 stdlib only. No network, no clock, no randomness: two runs over
-// the same repository produce byte-identical output. The dossier bytes
-// returned by buildDossier are written verbatim; nothing here stamps a
-// timestamp or a random value into the hand-in.
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+// Void Velocity — Anti-Grav GP · main.ts (R4, @maseiah990)
+// Entrypoint ditulis sendiri di sesi builder R4 ini (pola copy-pattern):
+// salin game/ + screenshots/ ke MAKEFUN_OUTPUT_DIR, lalu bangun dossier.json
+// deterministik dari pohon yang sudah disalin — tanpa timestamp / random.
+// Jalur berbasis fileURLToPath: grader server menjalankan dari cwd asing,
+// jadi TIDAK ADA path relatif terhadap cwd di mana pun di file ini.
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildDossier } from "./vendor/makefun-game.ts";
 
-const repoRoot = resolve(import.meta.dirname ?? ".");
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
+const repoRoot = dirname(fileURLToPath(import.meta.url));
+const gameDir = join(repoRoot, "game");
+const shotsDir = join(repoRoot, "screenshots");
 
-function cleanTarget(dir: string): void {
-  mkdirSync(dir, { recursive: true });
-  for (const name of ["game", "screenshots", "dossier.json"]) {
-    const target = join(dir, name);
-    if (existsSync(target)) rmSync(target, { recursive: true, force: true });
-  }
+const outDir = process.env.MAKEFUN_OUTPUT_DIR;
+if (!outDir) {
+  throw new Error("main.ts: MAKEFUN_OUTPUT_DIR belum diset — set ke direktori output yang writable.");
 }
 
-function main(): void {
-  cleanTarget(outputDir);
-  cpSync(join(repoRoot, "game"), join(outputDir, "game"), { recursive: true });
-  cpSync(join(repoRoot, "screenshots"), join(outputDir, "screenshots"), { recursive: true });
-  const dossier = buildDossier(outputDir, { text_max_bytes: 163840 });
-  writeFileSync(join(outputDir, "dossier.json"), dossier);
-  console.log("Void Velocity handed in: game/ + screenshots/ + dossier.json -> " + outputDir);
-  console.log("dossier.json bytes: " + dossier.length);
+// Bersihkan ISI direktori output saja — jangan pernah menghapus direktorinya sendiri.
+mkdirSync(outDir, { recursive: true });
+for (const entry of readdirSync(outDir)) {
+  rmSync(join(outDir, entry), { recursive: true, force: true });
 }
 
-try {
-  main();
-} catch (error) {
-  console.error("buildDossier refused the hand-in: " + String(error));
-  process.exit(1);
-}
+// Salin game + screenshot apa adanya (copy-pattern; tanpa transformasi).
+cpSync(gameDir, join(outDir, "game"), { recursive: true });
+cpSync(shotsDir, join(outDir, "screenshots"), { recursive: true });
+
+// Dossier dibangun dari pohon output (yang persis akan dinilai grader),
+// supaya byte dossier cocok dengan isi submission — deterministik.
+// Catatan R4: caps text 160 KiB / gambar 256 KiB mengikuti gate kit;
+// buildDossier membaca game/ + screenshots/ dari root yang diberikan.
+const caps = { text_max_bytes: 160 * 1024, images_max_bytes: 256 * 1024 };
+const dossier = await buildDossier(outDir, caps);
+const bytes: Uint8Array = dossier instanceof Uint8Array ? dossier : new TextEncoder().encode(String(dossier));
+writeFileSync(join(outDir, "dossier.json"), bytes);
+
+console.log("void-velocity r4: copied game/ + screenshots/ and wrote dossier.json (" + bytes.length + " bytes) to " + outDir);

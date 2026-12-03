@@ -1,32 +1,43 @@
-// input.js — keyboard (arrows/WASD, Space boost, P pause, M mute) + mouse.
-// One shared object; the game loop reads it, shots override it.
-(function () {
-  "use strict";
-  var input = {
-    left: false, right: false, up: false, down: false, boost: false,
-    autopilot: false, targetSpeed: 0,
-    clicked: false, clickX: 0, clickY: 0,
-    pausePressed: false, mutePressed: false, startPressed: false
-  };
-  var KEYMAP = {
-    ArrowLeft: "left", KeyA: "left",
-    ArrowRight: "right", KeyD: "right",
-    ArrowUp: "up", KeyW: "up",
-    ArrowDown: "down", KeyS: "down",
-    Space: "boost"
-  };
-  window.addEventListener("keydown", function (e) {
-    if (KEYMAP[e.code]) { input[KEYMAP[e.code]] = true; e.preventDefault(); }
-    if (e.code === "KeyP") input.pausePressed = true;
-    if (e.code === "KeyM") input.mutePressed = true;
-    if (e.code === "Enter" || e.code === "Space") input.startPressed = true;
-  });
-  window.addEventListener("keyup", function (e) {
-    if (KEYMAP[e.code]) input[KEYMAP[e.code]] = false;
-  });
-  window.addEventListener("mousedown", function (e) {
-    input.clicked = true; input.clickX = e.clientX; input.clickY = e.clientY;
-    input.startPressed = true;
-  });
-  window.VV_INPUT = input;
-})();
+// Void Velocity — input.js
+// Keyboard (panah/WASD + spasi boost + R respawn) dan klik mouse untuk menu.
+(function (global) {
+  'use strict';
+
+  var keys = {};
+  var pressed = {}; // sekali-tekan (edge)
+
+  function bind() {
+    window.addEventListener('keydown', function (e) {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].indexOf(e.key) !== -1) e.preventDefault();
+      if (!keys[e.key]) pressed[e.key] = true;
+      keys[e.key] = true;
+    });
+    window.addEventListener('keyup', function (e) { keys[e.key] = false; });
+    window.addEventListener('blur', function () { keys = {}; });
+  }
+
+  function down() {
+    return keys['ArrowUp'] || keys['w'] || keys['W'];
+  }
+  function brake() {
+    return keys['ArrowDown'] || keys['s'] || keys['S'];
+  }
+  function steer() {
+    var l = keys['ArrowLeft'] || keys['a'] || keys['A'] ? -1 : 0;
+    var r = keys['ArrowRight'] || keys['d'] || keys['D'] ? 1 : 0;
+    return l + r;
+  }
+  function boostHeld() { return !!keys[' ']; }
+  function consume(key) {
+    var v = !!pressed[key];
+    pressed[key] = false;
+    return v;
+  }
+  function anyKey() {
+    for (var k in keys) if (keys[k]) return true;
+    return false;
+  }
+  function clearPressed() { pressed = {}; }
+
+  global.VV.input = { bind: bind, up: down, brake: brake, steer: steer, boostHeld: boostHeld, consume: consume, anyKey: anyKey, clearPressed: clearPressed };
+})(window);

@@ -2,22 +2,118 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Void Velocity — Anti-Grav GP</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  html, body { margin: 0; padding: 0; background: #0d0224; height: 100%; overflow: hidden; }
-  body { display: flex; align-items: center; justify-content: center; }
-  canvas { width: 1280px; height: 720px; max-width: 100vw; max-height: 100vh; display: block; background: #12002e; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #0a0218; overflow: hidden; }
+  #stage { position: relative; width: 1280px; height: 720px; margin: 0 auto; font-family: Arial, Helvetica, sans-serif; color: #fff; }
+  #game { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; display: block; }
+
+  /* ---- Top HUD chips ---- */
+  #hud-top { position: absolute; left: 12px; right: 12px; top: 10px; display: flex; gap: 10px; z-index: 5; }
+  .chip { flex: 0 0 auto; min-width: 168px; background: rgba(8, 2, 26, 0.82); border: 2px solid rgba(139, 92, 246, 0.85);
+    border-radius: 10px; padding: 6px 14px 7px; }
+  .chip .lab { font-size: 14px; letter-spacing: 2px; color: #c9b8ff; font-weight: bold; }
+  .chip .big { font-size: 34px; line-height: 1.05; font-weight: 900; color: #fff; }
+  .chip .big.cyan { color: #19e3ff; }
+  .chip .big.gold { color: #ffe14d; }
+  .chip .sub { font-size: 15px; color: #8ef7ff; font-weight: bold; }
+  #hud-title { flex: 1 1 auto; text-align: right; padding: 4px 6px 0 0; }
+  #hud-title .t1 { font-size: 22px; font-weight: 900; letter-spacing: 1px; color: #fff; text-shadow: 0 0 12px #a855f7; }
+  #hud-title .t2 { font-size: 14px; letter-spacing: 2px; color: #c9b8ff; font-weight: bold; }
+
+  /* ---- Running order (kanan, BESAR — perbaikan R4 atas cacat R2) ---- */
+  #hud-order { position: absolute; right: 14px; top: 96px; width: 330px; z-index: 5;
+    background: rgba(8, 2, 26, 0.85); border: 2px solid rgba(139, 92, 246, 0.9); border-radius: 12px; padding: 10px 14px 12px; }
+  #hud-order .order-title { font-size: 17px; letter-spacing: 2px; color: #c9b8ff; font-weight: 900; margin-bottom: 6px; }
+  .order-row { display: flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 900; line-height: 1.35; color: #fff; }
+  .order-row.you { color: #19e3ff; background: rgba(25, 227, 255, 0.14); border-radius: 6px; }
+  .order-row .dot { width: 15px; height: 15px; border-radius: 50%; flex: 0 0 auto; }
+  .order-row .onum { width: 26px; text-align: right; }
+  .order-row .oname { flex: 1 1 auto; letter-spacing: 1px; }
+  .order-row .ogap { font-size: 21px; color: #d8ccff; }
+
+  /* ---- Minimap (kiri bawah, DIPERBESAR — perbaikan R4) ---- */
+  #hud-mini { position: absolute; left: 14px; bottom: 14px; z-index: 5;
+    background: rgba(8, 2, 26, 0.85); border: 2px solid rgba(139, 92, 246, 0.9); border-radius: 12px; padding: 8px; }
+  #minimap { width: 264px; height: 168px; display: block; }
+
+  /* ---- Speed raksasa kanan bawah ---- */
+  #hud-speedbox { position: absolute; right: 18px; bottom: 12px; z-index: 5; text-align: right; }
+  #hud-bigspeed { font-size: 104px; line-height: 0.9; font-weight: 900; color: #19e3ff;
+    text-shadow: 0 0 22px rgba(25, 227, 255, 0.8); }
+  #hud-speedbox .unit { font-size: 26px; font-weight: 900; color: #fff; }
+  #hud-speedbox .boostlab { font-size: 16px; letter-spacing: 2px; color: #ffe14d; font-weight: 900; margin-top: 4px; }
+  #hud-boostwrap { width: 280px; height: 16px; background: rgba(0,0,0,0.6); border: 2px solid #ffe14d;
+    border-radius: 8px; margin-top: 4px; overflow: hidden; }
+  #hud-boostbar { height: 100%; width: 72%; background: linear-gradient(90deg, #ffe14d, #ff9d00); }
+
+  /* ---- Banner tengah ---- */
+  #hud-banner { position: absolute; left: 0; right: 0; top: 150px; text-align: center; z-index: 6;
+    font-size: 72px; font-weight: 900; letter-spacing: 6px; color: #ffe14d; display: none;
+    text-shadow: 0 0 24px rgba(255, 225, 77, 0.9), 0 4px 0 #7a5b00; }
+  #hud-banner.go { color: #3bff7a; text-shadow: 0 0 24px rgba(59, 255, 122, 0.9); }
+  #hud-banner.final { color: #ffe14d; }
+
+  /* ---- Panel hasil ---- */
+  #hud-results { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 7;
+    width: 640px; background: rgba(8, 2, 26, 0.92); border: 3px solid #ffe14d; border-radius: 16px;
+    padding: 26px 34px; text-align: center; display: none; }
+  #hud-results h1 { font-size: 38px; color: #ffe14d; letter-spacing: 1px; margin-bottom: 14px; }
+  #hud-results .rrow { display: flex; justify-content: space-between; font-size: 26px; font-weight: 900; padding: 6px 0; }
+  #hud-results .rrow span:last-child { color: #19e3ff; }
+  #hud-results .rfoot { margin-top: 12px; font-size: 17px; color: #c9b8ff; letter-spacing: 1px; }
+
+  #hud-help { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 4;
+    font-size: 14px; letter-spacing: 1px; color: rgba(255,255,255,0.75); background: rgba(8,2,26,0.6);
+    padding: 4px 12px; border-radius: 8px; }
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="720"></canvas>
+<div id="stage">
+  <canvas id="game" width="1280" height="720"></canvas>
+
+  <div id="hud-top">
+    <div class="chip"><div class="lab">LAP</div><div class="big" id="hud-lap">1/3</div></div>
+    <div class="chip"><div class="lab">SPEED</div><div class="big cyan" id="hud-speed">0 km/h</div></div>
+    <div class="chip"><div class="lab">POSITION</div><div class="big" id="hud-pos">6/6</div></div>
+    <div class="chip"><div class="lab">TIME</div><div class="big" id="hud-time">0:00.0</div><div class="sub" id="hud-best">BEST 0:44.8</div></div>
+    <div class="chip"><div class="lab">GATE / COMBO</div><div class="big gold"><span id="hud-gate">0</span> <span style="font-size:22px">x</span><span id="hud-combo">x1</span></div><div class="sub" id="hud-boostpct">BOOST 100%</div></div>
+    <div id="hud-title"><div class="t1">VOID VELOCITY — ANTI-GRAV GP</div><div class="t2" id="hud-subtitle">VOIDWING X1 · SECTOR: VOID CIRCUIT</div></div>
+  </div>
+
+  <div id="hud-order"></div>
+
+  <div id="hud-mini"><canvas id="minimap" width="264" height="168"></canvas></div>
+
+  <div id="hud-speedbox">
+    <div><span id="hud-bigspeed">0</span> <span class="unit">km/h</span></div>
+    <div class="boostlab">BOOST — SPACE</div>
+    <div id="hud-boostwrap"><div id="hud-boostbar"></div></div>
+  </div>
+
+  <div id="hud-banner"></div>
+
+  <div id="hud-results">
+    <h1 id="hud-res-title">RACE COMPLETE — VOID VELOCITY</h1>
+    <div class="rrow"><span>FINISH</span><span id="hud-res-pos">P3 / 6</span></div>
+    <div class="rrow"><span>TOTAL TIME</span><span id="hud-res-time">1:38.7</span></div>
+    <div class="rrow"><span>BEST LAP</span><span id="hud-res-best">0:44.8</span></div>
+    <div class="rrow"><span>GATES · COMBO</span><span id="hud-res-gate">8 / 8 · COMBO x6</span></div>
+    <div class="rfoot">ARROWS / WASD DRIVE · SPACE BOOST · R RESPAWN · GATES CHARGE YOUR COMBO</div>
+  </div>
+
+  <div id="hud-help">ARROWS / WASD — DRIVE &nbsp;·&nbsp; SPACE — BOOST &nbsp;·&nbsp; DOWN — BRAKE EARLY BEFORE GATES</div>
+</div>
+
 <script src="src/config.js"></script>
 <script src="src/track.js"></script>
-<script src="src/car.js"></script>
+<script src="src/rivals.js"></script>
 <script src="src/input.js"></script>
 <script src="src/audio.js"></script>
 <script src="src/render.js"></script>
+<script src="src/hud.js"></script>
 <script src="src/shots.js"></script>
 <script src="src/main.js"></script>
 </body>
